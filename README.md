@@ -12,7 +12,7 @@ Python and Git, then clone this manager and the first add-on:
 
 ```sh
 pkg install python git
-git clone <manager-repository-url> ~/tmux-scripts-manager
+git clone https://github.com/lucAmbr0/tmux-scripts-manager ~/tmux-scripts-manager
 git clone <add-on-repository-url> ~/tmux-scripts-manager/scripts/<name>
 ```
 
