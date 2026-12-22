@@ -1,0 +1,67 @@
+# tmux-scripts-manager
+
+A tiny, dependency-free Python script manager for low-performance Android
+devices. It runs independent add-ons on schedules from `task.json`, prevents
+overlapping runs, limits runtime and log size, and discovers add-ons in
+`scripts/`. Add-ons can use any command available in Termux.
+
+## Install
+
+Install Termux and Termux:Boot from the same trusted source. In Termux, install
+Python and Git, then clone this manager and the first add-on:
+
+```sh
+pkg install python git
+git clone <manager-repository-url> ~/tmux-scripts-manager
+git clone <add-on-repository-url> ~/tmux-scripts-manager/scripts/<name>
+```
+
+Validate the discovered add-ons:
+
+```sh
+cd ~/tmux-scripts-manager
+python manager.py --check
+```
+
+## Start at boot
+
+Open Termux:Boot once after installing it, then create its boot directory and
+link the manager's startup script:
+
+```sh
+mkdir -p ~/.termux/boot
+ln -s ~/tmux-scripts-manager/termux-boot.sh ~/.termux/boot/tmux-scripts-manager
+chmod +x ~/tmux-scripts-manager/termux-boot.sh
+```
+
+Allow Termux and Termux:Boot to run in the background (disable battery
+optimization for both apps in Android settings and enable any available
+background/autostart permissions). The boot script keeps the manager running
+and restarts it if it exits. Tasks retry after network errors on their next
+scheduled run.
+
+Manager logs are in `logs/manager.log`; each add-on has a log named after its
+directory, such as `logs/<script-name>.log`.
+
+## Add or update scripts
+
+Clone each add-on into `~/tmux-scripts-manager/scripts/<name>`. It must have a
+`task.json` at its root:
+
+```json
+{
+  "name": "example",
+  "command": ["python", "main.py"],
+  "interval_seconds": 900,
+  "timeout_seconds": 120
+}
+```
+
+`command` is an argument array, not a shell command. The manager scans for
+manifests every 30 seconds, so newly cloned tasks are picked up automatically.
+Keep private environment values in that add-on's ignored `.env` file as
+`KEY=value`.
+
+Update manager code with `git -C ~/tmux-scripts-manager pull`, or update only
+one add-on with `git -C ~/tmux-scripts-manager/scripts/<name> pull`. New
+add-ons do not require manager changes.
