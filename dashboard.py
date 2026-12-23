@@ -346,19 +346,23 @@ class Dashboard:
                     "<title>Task manager</title><style>"
                     "*{box-sizing:border-box}body{margin:0;padding:10px;font:14px "
                     "system-ui,sans-serif;background:#101820;color:#d9e2e8}"
-                    "header{display:flex;justify-content:space-between;align-items:center;"
-                    "border-bottom:1px solid #40515d;margin-bottom:8px;padding-bottom:5px}"
-                    ".brand,.summary,.counts,.clockline{display:flex;align-items:center;gap:6px}"
-                    ".brand{min-width:0}h1{font-size:18px;margin:0}small{display:block;"
-                    "color:#9aabb5;font-size:11px}.reload{width:36px;height:36px;padding:0;"
+                    "header{display:flex;justify-content:space-between;align-items:center;gap:5px;"
+                    "flex-wrap:nowrap;border-bottom:1px solid #40515d;margin-bottom:8px;"
+                    "padding-bottom:5px}.brand,.summary,.counts,.clockline{display:flex;"
+                    "align-items:center;gap:4px}.brand{min-width:0;flex-shrink:0}"
+                    "h1{font-size:12px;font-weight:700;white-space:nowrap;margin:0}"
+                    "small{display:block;color:#9aabb5;font-size:11px}"
+                    ".reload{width:29px;height:29px;padding:0;"
                     "display:grid;place-items:center;font-size:18px}"
                     ".counts{gap:4px}.counter{height:29px;min-width:40px;padding:2px 6px;"
                     "display:flex;align-items:center;justify-content:center;gap:5px;border:1px solid}"
                     ".counter i{width:9px;height:9px;border:1px solid currentColor;border-radius:50%;"
                     "display:inline-block}.success{color:#70d39b}.failure{color:#ff8585}"
-                    ".active{color:#f2a65a}.clock{font-variant-numeric:tabular-nums;"
+                    ".active{color:#f2a65a}.clock{font-size:12px;font-variant-numeric:tabular-nums;"
                     "white-space:nowrap;color:#d9e2e8}.address{white-space:nowrap;"
-                    "font-size:12px;color:#b9c9d2}"
+                    "font-size:12px;color:#b9c9d2}.summary{min-width:0;flex:1;"
+                    "justify-content:flex-end;gap:4px}.clockline{gap:4px}"
+                    ".table-wrap{max-width:100%;overflow-x:auto}"
                     "table{width:100%;border-collapse:collapse}th,td{text-align:left;"
                     "padding:7px 6px;border-bottom:1px solid #293943;vertical-align:top}"
                     "th{font-weight:600}.reports{overflow-wrap:anywhere;color:#b9c9d2}"
@@ -372,29 +376,30 @@ class Dashboard:
                     "margin-left:4px;vertical-align:middle}"
                     ".toggle{color:#ff8585;border-color:#ff8585}.toggle[data-enabled=false]{"
                     "height:38px;min-width:38px;color:#70d39b;border-color:#70d39b;"
-                    "font-size:14px;line-height:1}.run{height:36px;min-width:36px;color:#70d39b;"
-                    "border-color:#70d39b}.run:disabled{height:30px;min-width:30px;font-size:14px}"
+                    "font-size:14px;line-height:1}.run{color:#70d39b;border-color:#70d39b}"
                     ".ok{color:#70d39b}.failed,.timeout,.start-error,"
                     ".interrupted,.stopped{color:#ff8585}"
                     ".running{color:#f2c66d}.never{color:#9aabb5}"
                     ".disabled{color:#9aabb5}"
                     "@media(max-width:560px){body{padding:7px;font-size:12px}"
                     "header{gap:5px;flex-wrap:wrap}.brand,.summary,.clockline{gap:4px}"
-                    ".summary{width:100%;justify-content:space-between}h1{font-size:16px}"
+                    ".summary{flex:0 0 100%;width:100%;min-width:0;"
+                    "justify-content:space-between}h1{font-size:12px}"
                     ".clock{font-size:11px}.address{font-size:11px}"
                     ".counter{height:26px;min-width:32px;padding:2px 4px}"
                     ".counter i{width:8px;height:8px}th,td{padding:6px 3px}th small{font-size:10px}"
                     "td:nth-child(3){white-space:nowrap}.reports{font-size:11px}"
                     "button{padding:5px 6px}.actions button{height:38px;min-width:38px}}"
-                    "@media(max-width:380px){.summary,.clockline{gap:3px}.address{font-size:10px}"
-                    ".summary{flex-wrap:wrap}.summary>span{display:none}"
-                    ".counts{width:100%;justify-content:flex-end}.counter{min-width:29px;padding:2px 3px}}"
+                    "@media(max-width:380px){.summary,.clockline{gap:2px}"
+                    "h1,.clock,.address{font-size:10px}.summary{flex-wrap:nowrap}"
+                    ".counts{width:auto;gap:2px}.counter{height:24px;min-width:26px;padding:2px}"
+                    ".counter i{width:7px;height:7px}}"
                     "</style></head><body><header><div class=\"brand\">"
                     '<button type="button" id="reload" class="reload" aria-label="Reload page" '
                     'title="Reload page">&#8635;</button><h1>TASK MANAGER</h1></div>'
                     '<div class="summary"><div class="clockline">'
-                    '<time class="clock" id="clock"></time><span>|</span>'
                     f'<span class="address">{html.escape(address)}:{server.server_port}</span>'
+                    '<span>|</span><time class="clock" id="clock"></time>'
                     '</div><span>|</span><div class="counts">'
                     '<div class="counter success" title="Successful add-ons"><i></i>'
                     '<span id="success-count">0</span></div>'
@@ -403,10 +408,10 @@ class Dashboard:
                     '<div class="counter active" title="Running add-ons"><i></i>'
                     '<span id="running-count">0</span></div></div>'
                     '</div></header>'
-                    "<table><thead><tr><th>ADD-ON</th><th>STATE</th><th>TIME</th>"
+                    "<div class=\"table-wrap\"><table><thead><tr><th>ADD-ON</th><th>STATE</th><th>TIME</th>"
                     "<th>REPORTED DATA</th><th></th></tr></thead><tbody>"
                     + "".join(rows)
-                    + "</tbody></table><script>"
+                    + "</tbody></table></div><script>"
                     "const statusClasses={OK:'ok',FAILED:'failed',TIMEOUT:'timeout',"
                     "'START ERROR':'start-error',INTERRUPTED:'interrupted',NEVER:'never',"
                     "STOPPED:'stopped',RUNNING:'running',DISABLED:'disabled'};"
