@@ -43,6 +43,21 @@ scheduled run.
 Manager logs are in `logs/manager.log`; each add-on has a log named after its
 directory, such as `logs/<script-name>.log`.
 
+## Dashboard
+
+The manager also serves a small dashboard on port `8765`. Open
+`http://<manager-device-ip>:8765` from a device on the same network to see
+running state, latest result and time, recent task output, and add-on-reported
+values. It checks for status changes every three seconds and updates only
+changed task details, without reloading the page. A `RUN` button queues an
+add-on immediately. Set `DASHBOARD_PORT` in the manager environment to use a
+different port. Last-run information and reported values are kept in
+`logs/dashboard-state.json`.
+
+The dashboard has no login and accepts manual-run and report requests from
+the local network. Use it only on a trusted network; do not expose its port to
+the internet.
+
 ## Add or update scripts
 
 Clone each add-on into `~/tmux-scripts-manager/scripts/<name>`. It must have a

@@ -13,6 +13,8 @@ import sys
 import time
 from dataclasses import dataclass
 
+from dashboard import Dashboard
+
 
 ROOT = Path(__file__).resolve().parent
 SCRIPTS = ROOT / "scripts"
@@ -124,6 +126,16 @@ def run_manager():
 
     tasks = {}
     active = {}
+    dashboard = Dashboard(LOGS)
+    dashboard_server = None
+    try:
+        dashboard_port = int(os.environ.get("DASHBOARD_PORT", "8765"))
+        if not 1 <= dashboard_port <= 65535:
+            raise ValueError("DASHBOARD_PORT must be between 1 and 65535")
+        dashboard_server = dashboard.start_server(dashboard_port)
+        logging.info("Dashboard listening on http://0.0.0.0:%d", dashboard_port)
+    except (OSError, ValueError) as error:
+        logging.error("Could not start dashboard: %s", error)
     stopping = False
 
     def request_stop(_signum, _frame):
@@ -145,17 +157,37 @@ def run_manager():
                     if previous is None or previous["task"] != task:
                         tasks[directory] = {"task": task, "next_run": now}
                         logging.info("Loaded task %s (%s)", task.name, directory)
+                dashboard.set_tasks(
+                    {
+                        directory.name: {
+                            "name": task.name,
+                            "interval": task.interval,
+                        }
+                        for directory, task in discovered.items()
+                    }
+                )
                 for directory in tasks.keys() - discovered.keys():
                     if directory not in active:
                         logging.info("Removed task %s", tasks[directory]["task"].name)
                         del tasks[directory]
                 next_scan = now + SCAN_INTERVAL
 
+            for task_id in dashboard.take_triggers():
+                for directory, state in tasks.items():
+                    if directory.name == task_id and directory not in active:
+                        state["next_run"] = now
+                        break
+
             for directory, run in list(active.items()):
                 process = run["process"]
                 if process.poll() is not None:
                     return_code = process.returncode
                     run["log"].close()
+                    dashboard.finish_run(
+                        directory.name,
+                        "FAILED" if return_code else "OK",
+                        time.monotonic() - run["started"],
+                    )
                     task_state = tasks.get(directory)
                     if task_state:
                         task_state["next_run"] = max(
@@ -173,6 +205,11 @@ def run_manager():
                 elif time.monotonic() - run["started"] > run["timeout"]:
                     logging.error("Task %s exceeded its timeout", run["name"])
                     stop_process(run)
+                    dashboard.finish_run(
+                        directory.name,
+                        "TIMEOUT",
+                        time.monotonic() - run["started"],
+                    )
                     if directory in tasks:
                         tasks[directory]["next_run"] = max(
                             tasks[directory]["next_run"],
@@ -182,6 +219,11 @@ def run_manager():
                 elif run["log_path"].stat().st_size > TASK_LOG_LIMIT:
                     logging.error("Task %s exceeded its log size limit", run["name"])
                     stop_process(run)
+                    dashboard.finish_run(
+                        directory.name,
+                        "FAILED",
+                        time.monotonic() - run["started"],
+                    )
                     if directory in tasks:
                         tasks[directory]["next_run"] = max(
                             tasks[directory]["next_run"],
@@ -216,12 +258,14 @@ def run_manager():
                         "timeout": task.timeout,
                         "interval": task.interval,
                     }
+                    dashboard.start_run(directory.name)
                     state["next_run"] = now + task.interval
                     logging.info("Started task %s", task.name)
                 except (OSError, ValueError) as error:
                     if output and not output.closed:
                         output.close()
                     state["next_run"] = now + task.interval
+                    dashboard.fail_to_start(directory.name)
                     logging.error("Could not start task %s: %s", task.name, error)
 
             time.sleep(CHECK_INTERVAL)
@@ -229,6 +273,9 @@ def run_manager():
         for run in active.values():
             stop_process(run)
         logging.info("Task manager stopped")
+        if dashboard_server:
+            dashboard_server.shutdown()
+            dashboard_server.server_close()
     return 0
 
 

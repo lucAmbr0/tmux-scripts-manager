@@ -44,6 +44,44 @@ Use this manifest shape:
 The command runs with the add-on directory as its working directory. Do not
 rely on the manager's current directory or on files outside the add-on.
 
+## Dashboard status reports
+
+The manager dashboard is available at `http://<manager-device-ip>:8765`.
+An add-on can update a small set of key/value status fields with a standard
+library HTTP request. Configure the manager's LAN URL in the add-on's `.env`:
+
+```text
+MANAGER_DASHBOARD_URL=http://192.168.1.20:8765
+```
+
+Replace the example address with the manager device's address (a DHCP
+reservation is recommended). Use the add-on directory name (not necessarily
+the manifest's `name`) in the report URL. Keys and values must be strings;
+keys are limited to 64 characters and values to 256. The manager stores up to
+32 distinct keys per add-on:
+
+```python
+import json
+import os
+from urllib.request import Request, urlopen
+
+url = os.environ["MANAGER_DASHBOARD_URL"].rstrip("/")
+body = json.dumps({"key": "device-2", "value": "online"}).encode()
+request = Request(
+    f"{url}/api/report/{os.path.basename(os.getcwd())}",
+    data=body,
+    headers={"Content-Type": "application/json"},
+    method="POST",
+)
+with urlopen(request, timeout=3):
+    pass
+```
+
+Reports are stored locally with last-run state. The dashboard is
+unauthenticated, so only use it on a trusted local network and do not forward
+its port to the internet. Configure reporting only when the data is appropriate
+to share with dashboard clients on that network.
+
 ## Keep tasks small and bounded
 
 - Prefer Python's standard library or tools already included with Termux.
