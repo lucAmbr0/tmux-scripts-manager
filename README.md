@@ -49,9 +49,12 @@ The manager also serves a small dashboard on port `8765`. Open
 `http://<manager-device-ip>:8765` from a device on the same network to see
 running state, latest result and time, recent task output, and add-on-reported
 values. It checks for status changes every three seconds and updates only
-changed task details, without reloading the page. A `RUN` button queues an
-add-on immediately. Set `DASHBOARD_PORT` in the manager environment to use a
-different port. Last-run information and reported values are kept in
+changed task details, without reloading the page. The header shows a live
+clock, manager IP and port, and success, failure, and running counts. The play
+button queues an add-on immediately; the hexagon button stops and disables it
+until activated with the green dot. Disabled state persists across manager
+restarts. Set `DASHBOARD_PORT` in the manager environment to use a different
+port. Last-run information and reported values are kept in
 `logs/dashboard-state.json`.
 
 The dashboard has no login and accepts manual-run and report requests from

@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
 from pathlib import Path
+import socket
 import threading
 from urllib.parse import quote, unquote, urlsplit
 
@@ -16,6 +17,28 @@ MAX_REQUEST_SIZE = 4096
 
 def timestamp():
     return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def local_ip_address():
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        probe.connect(("192.0.2.1", 80))
+        address = probe.getsockname()[0]
+        if not address.startswith("127."):
+            return address
+    except OSError:
+        pass
+    finally:
+        probe.close()
+
+    try:
+        for result in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            address = result[4][0]
+            if not address.startswith("127."):
+                return address
+    except OSError as error:
+        logging.warning("Could not determine dashboard LAN address: %s", error)
+    return "IP unavailable"
 
 
 class Dashboard:
@@ -47,6 +70,7 @@ class Dashboard:
                     "TIMEOUT",
                     "START ERROR",
                     "INTERRUPTED",
+                    "STOPPED",
                 ):
                     result = "NEVER"
                 duration = record.get("duration")
@@ -62,6 +86,7 @@ class Dashboard:
                     "duration": duration,
                     "result": "INTERRUPTED" if record.get("running") else result,
                     "running": False,
+                    "enabled": record.get("enabled") is not False,
                     "reports": {
                         key: value
                         for key, value in list(reports.items())[:MAX_REPORTS]
@@ -103,6 +128,7 @@ class Dashboard:
                         "duration": None,
                         "result": "NEVER",
                         "running": False,
+                        "enabled": True,
                         "reports": {},
                     },
                 )
@@ -143,10 +169,27 @@ class Dashboard:
         with self.lock:
             if task_id not in self.tasks:
                 return "unknown"
+            if not self.records[task_id]["enabled"]:
+                return "disabled"
             if self.records[task_id]["running"]:
                 return "running"
             self.pending.add(task_id)
             return "queued"
+
+    def set_enabled(self, task_id, enabled):
+        with self.lock:
+            if task_id not in self.tasks:
+                return "unknown"
+            self.records[task_id]["enabled"] = enabled
+            if not enabled:
+                self.pending.discard(task_id)
+            self._save()
+            return "ok"
+
+    def is_enabled(self, task_id):
+        with self.lock:
+            record = self.records.get(task_id)
+            return record is not None and record["enabled"]
 
     def take_triggers(self):
         with self.lock:
@@ -193,7 +236,13 @@ class Dashboard:
                 if path == "/api/status":
                     statuses = []
                     for task_id, _task, record in dashboard.snapshot():
-                        state = "RUNNING" if record["running"] else record["result"]
+                        state = (
+                            "DISABLED"
+                            if not record["enabled"]
+                            else "RUNNING"
+                            if record["running"]
+                            else record["result"]
+                        )
                         time_value = (
                             record["started_at"]
                             if record["running"]
@@ -204,6 +253,7 @@ class Dashboard:
                                 "id": task_id,
                                 "state": state,
                                 "class": state_class(state),
+                                "enabled": record["enabled"],
                                 "time": (
                                     f"{time_value[5:10]} {time_value[11:19]}"
                                     if time_value
@@ -231,8 +281,15 @@ class Dashboard:
                     self._respond(404, "Not found")
                     return
                 rows = []
+                address = local_ip_address()
                 for task_id, task, record in dashboard.snapshot():
-                    state = "RUNNING" if record["running"] else record["result"]
+                    state = (
+                        "DISABLED"
+                        if not record["enabled"]
+                        else "RUNNING"
+                        if record["running"]
+                        else record["result"]
+                    )
                     time_value = record["started_at"] if record["running"] else record["finished_at"]
                     if time_value:
                         time_value = f"{time_value[5:10]} {time_value[11:19]}"
@@ -272,8 +329,15 @@ class Dashboard:
                         f'<td><span class="time">{html.escape(time_value)}</span>'
                         f'<small class="duration">{html.escape(duration)}</small></td>'
                         f'<td class="reports">{reports}</td>'
-                        f'<td><form method="post" action="/api/run/{quote(task_id, safe="")}">'
-                        '<button type="submit">RUN</button></form></td>'
+                        f'<td class="actions"><button type="button" class="toggle" '
+                        f'data-enabled="{str(record["enabled"]).lower()}" '
+                        f'data-id="{html.escape(task_id, quote=True)}" '
+                        f'title="{"Stop add-on" if record["enabled"] else "Activate add-on"}" '
+                        f'aria-label="{"Stop add-on" if record["enabled"] else "Activate add-on"}">'
+                        f'{"■" if record["enabled"] else "●"}</button>'
+                        f'<button type="button" class="run" data-id="{html.escape(task_id, quote=True)}"'
+                        f'{" disabled" if not record["enabled"] else ""} '
+                        f'aria-label="Run {html.escape(task["name"], quote=True)}">▶</button></td>'
                         "</tr>"
                     )
                 page = (
@@ -282,36 +346,99 @@ class Dashboard:
                     "<title>Task manager</title><style>"
                     "*{box-sizing:border-box}body{margin:0;padding:10px;font:14px "
                     "system-ui,sans-serif;background:#101820;color:#d9e2e8}"
-                    "header{display:flex;justify-content:space-between;align-items:baseline;"
-                    "border-bottom:1px solid #40515d;margin-bottom:8px}h1{font-size:18px;"
-                    "margin:0 0 7px}small{display:block;color:#9aabb5;font-size:11px}"
+                    "header{display:flex;justify-content:space-between;align-items:center;"
+                    "border-bottom:1px solid #40515d;margin-bottom:8px;padding-bottom:5px}"
+                    ".brand,.summary,.counts,.clockline{display:flex;align-items:center;gap:6px}"
+                    ".brand{min-width:0}h1{font-size:18px;margin:0}small{display:block;"
+                    "color:#9aabb5;font-size:11px}.reload{width:36px;height:36px;padding:0;"
+                    "display:grid;place-items:center;font-size:18px}"
+                    ".counts{gap:4px}.counter{height:29px;min-width:40px;padding:2px 6px;"
+                    "display:flex;align-items:center;justify-content:center;gap:5px;border:1px solid}"
+                    ".counter i{width:9px;height:9px;border:1px solid currentColor;border-radius:50%;"
+                    "display:inline-block}.success{color:#70d39b}.failure{color:#ff8585}"
+                    ".active{color:#f2a65a}.clock{font-variant-numeric:tabular-nums;"
+                    "white-space:nowrap;color:#d9e2e8}.address{white-space:nowrap;"
+                    "font-size:12px;color:#b9c9d2}"
                     "table{width:100%;border-collapse:collapse}th,td{text-align:left;"
                     "padding:7px 6px;border-bottom:1px solid #293943;vertical-align:top}"
                     "th{font-weight:600}.reports{overflow-wrap:anywhere;color:#b9c9d2}"
                     "details{margin-top:4px;color:#9aabb5;font-size:11px}"
                     "summary{cursor:pointer}pre{max-height:160px;overflow:auto;white-space:pre-wrap;"
                     "overflow-wrap:anywhere;background:#0b1116;padding:5px;margin:3px 0}"
-                    "button{background:#1b303a;color:#d9e2e8;border:1px solid #56707d;"
-                    "padding:5px 9px;font:inherit;font-weight:700}form{margin:0}"
-                    ".ok{color:#70d39b}.failed,.timeout,.start-error,.interrupted{color:#ff8585}"
+                    "button{background:transparent;color:#d9e2e8;border:1px solid #56707d;"
+                    "border-radius:0;padding:5px 9px;font:inherit;font-weight:700;cursor:pointer}"
+                    "button:disabled{opacity:.35;cursor:default}.actions{white-space:nowrap;"
+                    "vertical-align:middle}.actions button{height:38px;min-width:38px;padding:3px 6px;"
+                    "margin-left:4px;vertical-align:middle}"
+                    ".toggle{color:#ff8585;border-color:#ff8585}.toggle[data-enabled=false]{"
+                    "height:38px;min-width:38px;color:#70d39b;border-color:#70d39b;"
+                    "font-size:14px;line-height:1}.run{height:36px;min-width:36px;color:#70d39b;"
+                    "border-color:#70d39b}.run:disabled{height:30px;min-width:30px;font-size:14px}"
+                    ".ok{color:#70d39b}.failed,.timeout,.start-error,"
+                    ".interrupted,.stopped{color:#ff8585}"
                     ".running{color:#f2c66d}.never{color:#9aabb5}"
+                    ".disabled{color:#9aabb5}"
                     "@media(max-width:560px){body{padding:7px;font-size:12px}"
-                    "h1{font-size:16px}th,td{padding:6px 3px}th small{font-size:10px}"
+                    "header{gap:5px;flex-wrap:wrap}.brand,.summary,.clockline{gap:4px}"
+                    ".summary{width:100%;justify-content:space-between}h1{font-size:16px}"
+                    ".clock{font-size:11px}.address{font-size:11px}"
+                    ".counter{height:26px;min-width:32px;padding:2px 4px}"
+                    ".counter i{width:8px;height:8px}th,td{padding:6px 3px}th small{font-size:10px}"
                     "td:nth-child(3){white-space:nowrap}.reports{font-size:11px}"
-                    "button{padding:5px 6px}}"
-                    "</style></head><body><header><h1>TASK MANAGER</h1>"
-                    "<small>LOCAL NETWORK - status check 3s</small></header>"
+                    "button{padding:5px 6px}.actions button{height:38px;min-width:38px}}"
+                    "@media(max-width:380px){.summary,.clockline{gap:3px}.address{font-size:10px}"
+                    ".summary{flex-wrap:wrap}.summary>span{display:none}"
+                    ".counts{width:100%;justify-content:flex-end}.counter{min-width:29px;padding:2px 3px}}"
+                    "</style></head><body><header><div class=\"brand\">"
+                    '<button type="button" id="reload" class="reload" aria-label="Reload page" '
+                    'title="Reload page">&#8635;</button><h1>TASK MANAGER</h1></div>'
+                    '<div class="summary"><div class="clockline">'
+                    '<time class="clock" id="clock"></time><span>|</span>'
+                    f'<span class="address">{html.escape(address)}:{server.server_port}</span>'
+                    '</div><span>|</span><div class="counts">'
+                    '<div class="counter success" title="Successful add-ons"><i></i>'
+                    '<span id="success-count">0</span></div>'
+                    '<div class="counter failure" title="Failed add-ons"><i></i>'
+                    '<span id="failure-count">0</span></div>'
+                    '<div class="counter active" title="Running add-ons"><i></i>'
+                    '<span id="running-count">0</span></div></div>'
+                    '</div></header>'
                     "<table><thead><tr><th>ADD-ON</th><th>STATE</th><th>TIME</th>"
                     "<th>REPORTED DATA</th><th></th></tr></thead><tbody>"
                     + "".join(rows)
                     + "</tbody></table><script>"
                     "const statusClasses={OK:'ok',FAILED:'failed',TIMEOUT:'timeout',"
                     "'START ERROR':'start-error',INTERRUPTED:'interrupted',NEVER:'never',"
-                    "RUNNING:'running'};"
+                    "STOPPED:'stopped',RUNNING:'running',DISABLED:'disabled'};"
+                    "function updateClock(){const d=new Date();const p=n=>String(n).padStart(2,'0');"
+                    "document.getElementById('clock').textContent=d.getFullYear()+'-'+p(d.getMonth()+1)"
+                    "+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds());}"
+                    "function setToggle(button,enabled){button.dataset.enabled=enabled;"
+                    "button.textContent=enabled?'■':'●';button.title=enabled?'Stop add-on':"
+                    "'Activate add-on';button.setAttribute('aria-label',enabled?'Stop add-on':'Activate add-on');"
+                    "const run=button.parentElement.querySelector('.run');"
+                    "run.disabled=!enabled;}"
+                    "async function post(path,body){const response=await fetch(path,{method:'POST',"
+                    "headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});"
+                    "if(!response.ok)throw new Error('Request failed');}"
+                    "document.getElementById('reload').addEventListener('click',()=>location.reload());"
+                    "document.querySelectorAll('.toggle').forEach(button=>button.addEventListener("
+                    "'click',async()=>{const enabled=button.dataset.enabled!=='true';"
+                    "try{await post('/api/enabled/'+encodeURIComponent(button.dataset.id),{enabled});"
+                    "setToggle(button,enabled);await updateStatus();}catch(error){}}));"
+                    "document.querySelectorAll('.run').forEach(button=>button.addEventListener("
+                    "'click',async()=>{button.disabled=true;try{await post('/api/run/'+"
+                    "encodeURIComponent(button.dataset.id),{});await updateStatus();}"
+                    "catch(error){}finally{button.disabled=button.parentElement.querySelector("
+                    "'.toggle').dataset.enabled!=='true';}}));"
                     "async function updateStatus(){try{const response=await fetch('/api/status',"
                     "{cache:'no-store'});if(!response.ok)return;const tasks=await response.json();"
+                    "let success=0,failed=0,running=0;"
                     "for(const task of tasks){const row=Array.from(document.querySelectorAll("
                     "'tr[data-task]')).find(item=>item.dataset.task===task.id);"
+                    "if(task.enabled){if(task.state==='RUNNING')running++;"
+                    "else if(task.state==='OK')success++;else if(['FAILED','TIMEOUT',"
+                    "'START ERROR','INTERRUPTED','STOPPED'].includes(task.state))failed++;}"
                     "if(!row)continue;const state=row.querySelector('.state');"
                     "const time=row.querySelector('.time');const duration=row.querySelector("
                     "'.duration');const reports=row.querySelector('.reports');"
@@ -319,8 +446,15 @@ class Dashboard:
                     "row.dataset.status=signature;state.textContent=task.state;"
                     "state.className='state '+(statusClasses[task.state]||'failed');"
                     "time.textContent=task.time;duration.textContent=task.duration;"
-                    "reports.textContent=task.reports;}}catch(error){}}"
-                    "updateStatus();setInterval(updateStatus,3000);"
+                    "reports.textContent=task.reports;const toggle=row.querySelector('.toggle');"
+                    "if((toggle.dataset.enabled==='true')!==task.enabled)setToggle(toggle,task.enabled);"
+                    "}"
+                    "document.getElementById('success-count').textContent=success;"
+                    "document.getElementById('failure-count').textContent=failed;"
+                    "document.getElementById('running-count').textContent=running;"
+                    "}catch(error){}}"
+                    "updateClock();updateStatus();setInterval(updateClock,1000);"
+                    "setInterval(updateStatus,3000);"
                     "</script></body></html>"
                 )
                 self._respond(200, page, "text/html; charset=utf-8")
@@ -330,13 +464,29 @@ class Dashboard:
                 if path.startswith("/api/run/") and "/" not in path[len("/api/run/"):]:
                     task_id = unquote(path[len("/api/run/"):])
                     result = dashboard.trigger(task_id)
-                    if result == "queued":
-                        self.send_response(303)
-                        self.send_header("Location", "/")
-                        self.send_header("Content-Length", "0")
-                        self.end_headers()
-                    else:
-                        self._respond(409 if result == "running" else 404, result)
+                    status = 202 if result == "queued" else (
+                        409 if result in ("running", "disabled") else 404
+                    )
+                    self._respond(status, result)
+                    return
+                prefix = "/api/enabled/"
+                if path.startswith(prefix) and "/" not in path[len(prefix):]:
+                    task_id = unquote(path[len(prefix):])
+                    try:
+                        size = int(self.headers.get("Content-Length", "0"))
+                        if size < 1 or size > MAX_REQUEST_SIZE:
+                            raise ValueError("invalid request size")
+                        payload = json.loads(self.rfile.read(size))
+                    except (ValueError, json.JSONDecodeError):
+                        self._respond(400, "Expected an enabled boolean")
+                        return
+                    if not isinstance(payload, dict) or not isinstance(
+                        payload.get("enabled"), bool
+                    ):
+                        self._respond(400, "Expected an enabled boolean")
+                        return
+                    result = dashboard.set_enabled(task_id, payload["enabled"])
+                    self._respond(200 if result == "ok" else 404, result)
                     return
                 prefix = "/api/report/"
                 if path.startswith(prefix) and "/" not in path[len(prefix):]:
@@ -383,6 +533,8 @@ def state_class(state):
         "TIMEOUT": "timeout",
         "START ERROR": "start-error",
         "INTERRUPTED": "interrupted",
+        "STOPPED": "stopped",
         "NEVER": "never",
         "RUNNING": "running",
+        "DISABLED": "disabled",
     }.get(state, "failed")

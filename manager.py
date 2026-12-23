@@ -180,7 +180,17 @@ def run_manager():
 
             for directory, run in list(active.items()):
                 process = run["process"]
-                if process.poll() is not None:
+                if not dashboard.is_enabled(directory.name):
+                    if process.poll() is None:
+                        stop_process(run)
+                    dashboard.finish_run(
+                        directory.name,
+                        "STOPPED",
+                        time.monotonic() - run["started"],
+                    )
+                    logging.info("Stopped task %s by dashboard request", run["name"])
+                    del active[directory]
+                elif process.poll() is not None:
                     return_code = process.returncode
                     run["log"].close()
                     dashboard.finish_run(
@@ -233,7 +243,11 @@ def run_manager():
 
             now = time.monotonic()
             for directory, state in list(tasks.items()):
-                if directory in active or now < state["next_run"]:
+                if (
+                    directory in active
+                    or not dashboard.is_enabled(directory.name)
+                    or now < state["next_run"]
+                ):
                     continue
                 task = state["task"]
                 log_path = LOGS / (directory.name + ".log")
