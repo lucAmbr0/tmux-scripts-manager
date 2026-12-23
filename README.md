@@ -62,6 +62,9 @@ manifests every 30 seconds, so newly cloned tasks are picked up automatically.
 Keep private environment values in that add-on's ignored `.env` file as
 `KEY=value`.
 
+See [ADDON_GUIDELINES.md](./ADDON_GUIDELINES.md) for the full add-on authoring
+contract, resource limits, configuration rules, and verification steps.
+
 Update manager code with `git -C ~/tmux-scripts-manager pull`, or update only
 one add-on with `git -C ~/tmux-scripts-manager/scripts/<name> pull`. New
 add-ons do not require manager changes.
