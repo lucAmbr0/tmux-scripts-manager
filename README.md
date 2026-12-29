@@ -1,22 +1,22 @@
 # tmux-scripts-manager
 
 A tiny, dependency-free Python script manager for low-performance Android
-devices. It runs independent add-ons on schedules from `task.json`, prevents
-overlapping runs, limits runtime and log size, and discovers add-ons in
-`scripts/`. Add-ons can use any command available in Termux.
+devices. It runs independent scripts on schedules from `task.json`, prevents
+overlapping runs, limits runtime and log size, and discovers scripts in
+`scripts/`. Scripts can use any command available in Termux.
 
 ## Install
 
 Install Termux and Termux:Boot from the same trusted source. In Termux, install
-Python and Git, then clone this manager and the first add-on:
+Python and Git, then clone this manager and the first script:
 
 ```sh
 pkg install python git
 git clone https://github.com/lucAmbr0/tmux-scripts-manager ~/tmux-scripts-manager
-git clone <add-on-repository-url> ~/tmux-scripts-manager/scripts/<name>
+git clone <script-repository-url> ~/tmux-scripts-manager/scripts/<name>
 ```
 
-Validate the discovered add-ons:
+Validate the discovered scripts:
 
 ```sh
 cd ~/tmux-scripts-manager
@@ -40,18 +40,18 @@ background/autostart permissions). The boot script keeps the manager running
 and restarts it if it exits. Tasks retry after network errors on their next
 scheduled run.
 
-Manager logs are in `logs/manager.log`; each add-on has a log named after its
+Manager logs are in `logs/manager.log`; each script has a log named after its
 directory, such as `logs/<script-name>.log`.
 
 ## Dashboard
 
 The manager also serves a small dashboard on port `8765`. Open
 `http://<manager-device-ip>:8765` from a device on the same network to see
-running state, latest result and time, recent task output, and add-on-reported
+running state, latest result and time, recent task output, and script-reported
 values. It checks for status changes every three seconds and updates only
 changed task details, without reloading the page. The header shows a live
 clock, manager IP and port, and success, failure, and running counts. The play
-button queues an add-on immediately; the hexagon button stops and disables it
+button queues a script immediately; the hexagon button stops and disables it
 until activated with the green dot. Disabled state persists across manager
 restarts. Set `DASHBOARD_PORT` in the manager environment to use a different
 port. Last-run information and reported values are kept in
@@ -63,7 +63,7 @@ the internet.
 
 ## Add or update scripts
 
-Clone each add-on into `~/tmux-scripts-manager/scripts/<name>`. It must have a
+Clone each script into `~/tmux-scripts-manager/scripts/<name>`. It must have a
 `task.json` at its root:
 
 ```json
@@ -71,18 +71,29 @@ Clone each add-on into `~/tmux-scripts-manager/scripts/<name>`. It must have a
   "name": "example",
   "command": ["python", "main.py"],
   "interval_seconds": 900,
+  "schedule_offset_seconds": 0,
   "timeout_seconds": 120
 }
 ```
 
-`command` is an argument array, not a shell command. The manager scans for
-manifests every 30 seconds, so newly cloned tasks are picked up automatically.
-Keep private environment values in that add-on's ignored `.env` file as
-`KEY=value`.
+`command` is an argument array, not a shell command. `interval_seconds`
+specifies the recurring schedule aligned to local midnight; a run's duration
+does not move later starts. The optional `schedule_offset_seconds` defaults to
+zero and shifts that schedule from midnight. For example, an interval of 120
+seconds with offset 30 runs at 00:00:30, 00:02:30, and so on. Existing
+manifests need no changes.
 
-See [ADDON_GUIDELINES.md](./ADDON_GUIDELINES.md) for the full add-on authoring
+The manager starts one script at a time. Due runs wait in a FIFO queue when
+other runs are active, without moving their future schedule. Each due
+occurrence is queued, so make sure the total scheduled work can keep up and
+avoid backlogs. Dashboard-triggered runs share the queue without changing the
+recurring schedule. The manager scans for manifests every 30 seconds, so newly
+cloned tasks are picked up automatically. Keep private environment values in
+that script's ignored `.env` file as `KEY=value`.
+
+See [SCRIPT_GUIDELINES.md](./SCRIPT_GUIDELINES.md) for the full script authoring
 contract, resource limits, configuration rules, and verification steps.
 
 Update manager code with `git -C ~/tmux-scripts-manager pull`, or update only
-one add-on with `git -C ~/tmux-scripts-manager/scripts/<name> pull`. New
-add-ons do not require manager changes.
+one script with `git -C ~/tmux-scripts-manager/scripts/<name> pull`. New
+scripts do not require manager changes.

@@ -1,9 +1,12 @@
 #!/usr/bin/env python
 import argparse
+from collections import deque
+from datetime import datetime, time as datetime_time, timedelta
 import fcntl
 import json
 import logging
 from logging.handlers import RotatingFileHandler
+import math
 import os
 from pathlib import Path
 import re
@@ -31,6 +34,7 @@ class Task:
     command: tuple
     interval: float
     timeout: float
+    schedule_offset: float = 0
 
 
 def load_task(manifest):
@@ -39,14 +43,37 @@ def load_task(manifest):
 
     command = config.get("command")
     interval = config.get("interval_seconds")
+    schedule_offset = config.get("schedule_offset_seconds", 0)
     timeout = config.get("timeout_seconds", interval)
     if not isinstance(command, list) or not command or not all(
         isinstance(part, str) and part for part in command
     ):
         raise ValueError("command must be a non-empty array of strings")
-    if not isinstance(interval, (int, float)) or isinstance(interval, bool) or interval <= 0:
+    if (
+        not isinstance(interval, (int, float))
+        or isinstance(interval, bool)
+        or not math.isfinite(interval)
+        or interval <= 0
+    ):
         raise ValueError("interval_seconds must be a positive number")
-    if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout <= 0:
+    if (
+        not isinstance(schedule_offset, (int, float))
+        or isinstance(schedule_offset, bool)
+        or not math.isfinite(schedule_offset)
+        or schedule_offset < 0
+        or schedule_offset >= interval
+        or schedule_offset >= 24 * 60 * 60
+    ):
+        raise ValueError(
+            "schedule_offset_seconds must be at least 0, less than "
+            "interval_seconds, and less than 86400"
+        )
+    if (
+        not isinstance(timeout, (int, float))
+        or isinstance(timeout, bool)
+        or not math.isfinite(timeout)
+        or timeout <= 0
+    ):
         raise ValueError("timeout_seconds must be a positive number")
 
     return Task(
@@ -54,8 +81,47 @@ def load_task(manifest):
         name=str(config.get("name") or manifest.parent.name),
         command=tuple(command),
         interval=float(interval),
+        schedule_offset=float(schedule_offset),
         timeout=float(timeout),
     )
+
+
+def next_scheduled_time(task, reference, strictly_after=False):
+    local_date = datetime.fromtimestamp(reference).date()
+    midnight = datetime.combine(local_date, datetime_time.min).timestamp()
+    next_midnight = datetime.combine(
+        local_date + timedelta(days=1), datetime_time.min
+    ).timestamp()
+    first_run = midnight + task.schedule_offset
+
+    elapsed_intervals = (reference - first_run) / task.interval
+    if elapsed_intervals < 0:
+        interval_index = 0
+    elif strictly_after:
+        interval_index = math.floor(elapsed_intervals + 1e-10) + 1
+    else:
+        interval_index = math.ceil(elapsed_intervals - 1e-10)
+    scheduled = first_run + interval_index * task.interval
+
+    if task.interval <= 24 * 60 * 60 and scheduled >= next_midnight:
+        return next_midnight + task.schedule_offset
+    return scheduled
+
+
+def enqueue_due_runs(tasks, pending_runs, now):
+    newly_due = []
+    for directory, state in tasks.items():
+        while state["next_run"] <= now:
+            scheduled = state["next_run"]
+            newly_due.append((scheduled, directory, state["task"], False))
+            if state["task"].interval > 24 * 60 * 60:
+                state["next_run"] = scheduled + state["task"].interval
+            else:
+                state["next_run"] = next_scheduled_time(
+                    state["task"], scheduled, strictly_after=True
+                )
+    newly_due.sort(key=lambda run: (run[0], str(run[1])))
+    pending_runs.extend(newly_due)
 
 
 def discover_tasks(errors=None):
@@ -126,6 +192,7 @@ def run_manager():
 
     tasks = {}
     active = {}
+    pending_runs = deque()
     dashboard = Dashboard(LOGS)
     dashboard_server = None
     try:
@@ -155,8 +222,15 @@ def run_manager():
                 for directory, task in discovered.items():
                     previous = tasks.get(directory)
                     if previous is None or previous["task"] != task:
-                        tasks[directory] = {"task": task, "next_run": now}
-                        logging.info("Loaded task %s (%s)", task.name, directory)
+                        next_run = next_scheduled_time(task, time.time())
+                        tasks[directory] = {"task": task, "next_run": next_run}
+                        logging.info(
+                            "Loaded task %s (%s), every %gs at offset %gs",
+                            task.name,
+                            directory,
+                            task.interval,
+                            task.schedule_offset,
+                        )
                 dashboard.set_tasks(
                     {
                         directory.name: {
@@ -172,10 +246,23 @@ def run_manager():
                         del tasks[directory]
                 next_scan = now + SCAN_INTERVAL
 
-            for task_id in dashboard.take_triggers():
+            wall_now = time.time()
+            enabled_tasks = {}
+            for directory, state in tasks.items():
+                if dashboard.is_enabled(directory.name):
+                    enabled_tasks[directory] = state
+                elif state["next_run"] <= wall_now:
+                    state["next_run"] = next_scheduled_time(
+                        state["task"], wall_now, strictly_after=True
+                    )
+            enqueue_due_runs(enabled_tasks, pending_runs, wall_now)
+
+            for task_id in sorted(dashboard.take_triggers()):
                 for directory, state in tasks.items():
                     if directory.name == task_id and directory not in active:
-                        state["next_run"] = now
+                        pending_runs.append(
+                            (wall_now, directory, state["task"], True)
+                        )
                         break
 
             for directory, run in list(active.items()):
@@ -198,11 +285,6 @@ def run_manager():
                         "FAILED" if return_code else "OK",
                         time.monotonic() - run["started"],
                     )
-                    task_state = tasks.get(directory)
-                    if task_state:
-                        task_state["next_run"] = max(
-                            task_state["next_run"], time.monotonic() + run["interval"]
-                        )
                     if return_code:
                         logging.error(
                             "Task %s exited with status %d",
@@ -220,11 +302,6 @@ def run_manager():
                         "TIMEOUT",
                         time.monotonic() - run["started"],
                     )
-                    if directory in tasks:
-                        tasks[directory]["next_run"] = max(
-                            tasks[directory]["next_run"],
-                            time.monotonic() + run["interval"],
-                        )
                     del active[directory]
                 elif run["log_path"].stat().st_size > TASK_LOG_LIMIT:
                     logging.error("Task %s exceeded its log size limit", run["name"])
@@ -234,21 +311,18 @@ def run_manager():
                         "FAILED",
                         time.monotonic() - run["started"],
                     )
-                    if directory in tasks:
-                        tasks[directory]["next_run"] = max(
-                            tasks[directory]["next_run"],
-                            time.monotonic() + run["interval"],
-                        )
                     del active[directory]
 
-            now = time.monotonic()
-            for directory, state in list(tasks.items()):
+            while not active and pending_runs:
+                scheduled, directory, queued_task, manual = pending_runs.popleft()
+                state = tasks.get(directory)
                 if (
-                    directory in active
+                    state is None
+                    or state["task"] != queued_task
                     or not dashboard.is_enabled(directory.name)
-                    or now < state["next_run"]
                 ):
                     continue
+
                 task = state["task"]
                 log_path = LOGS / (directory.name + ".log")
                 output = None
@@ -270,19 +344,38 @@ def run_manager():
                         "name": task.name,
                         "started": time.monotonic(),
                         "timeout": task.timeout,
-                        "interval": task.interval,
                     }
                     dashboard.start_run(directory.name)
-                    state["next_run"] = now + task.interval
-                    logging.info("Started task %s", task.name)
+                    if not manual and scheduled < time.time():
+                        logging.info(
+                            "Started task %s %.2fs after its scheduled time",
+                            task.name,
+                            time.time() - scheduled,
+                        )
+                    else:
+                        logging.info("Started task %s", task.name)
                 except (OSError, ValueError) as error:
                     if output and not output.closed:
                         output.close()
-                    state["next_run"] = now + task.interval
                     dashboard.fail_to_start(directory.name)
                     logging.error("Could not start task %s: %s", task.name, error)
+                break
 
-            time.sleep(CHECK_INTERVAL)
+            wait = CHECK_INTERVAL
+            if not active and pending_runs:
+                wait = 0.01
+            elif not active:
+                next_run = min(
+                    (
+                        state["next_run"]
+                        for directory, state in tasks.items()
+                        if dashboard.is_enabled(directory.name)
+                    ),
+                    default=None,
+                )
+                if next_run is not None:
+                    wait = min(wait, max(0, next_run - time.time()))
+            time.sleep(wait)
     finally:
         for run in active.values():
             stop_process(run)
@@ -304,7 +397,10 @@ def main():
         errors = []
         tasks = discover_tasks(errors)
         for task in tasks.values():
-            print(f"{task.name}: every {task.interval:g}s: {' '.join(task.command)}")
+            print(
+                f"{task.name}: every {task.interval:g}s "
+                f"at offset {task.schedule_offset:g}s: {' '.join(task.command)}"
+            )
         return 0 if tasks and not errors else 1
     return run_manager()
 
