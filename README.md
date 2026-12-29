@@ -43,12 +43,27 @@ scheduled run.
 Manager logs are in `logs/manager.log`; each script has a log named after its
 directory, such as `logs/<script-name>.log`.
 
+## Manage the manager
+
+Control the background supervisor and `manager.py` process from
+`~/tmux-scripts-manager`:
+
+```sh
+./manager-start    # start if not already running
+./manager-status   # show running state and PIDs (exits 1 if stopped)
+./manager-restart  # stop and start to load updated code
+./manager-stop     # gracefully stop the supervisor and manager
+```
+
+PID files are stored in `logs/supervisor.pid` and `logs/manager.pid`.
+
 ## Dashboard
 
 The manager also serves a small dashboard on port `8765`. Open
 `http://<manager-device-ip>:8765` from a device on the same network to see
 running state, latest result and time, recent task output, and script-reported
-values. It checks for status changes every three seconds and updates only
+values (`LABEL` / `VALUE`). Click `SCRIPT`, `STATE`, or `TIME` to sort the
+table. It checks for status changes every three seconds and updates only
 changed task details, without reloading the page. The header shows a live
 clock, manager IP and port, and success, failure, and running counts. The play
 button queues a script immediately; the hexagon button stops and disables it

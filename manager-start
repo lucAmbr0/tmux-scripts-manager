@@ -1,0 +1,5 @@
+#!/usr/bin/env sh
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+MANAGER_DIR="${MANAGER_DIR:-$SCRIPT_DIR}"
+. "$SCRIPT_DIR/manager-lib.sh"
+cmd_start
