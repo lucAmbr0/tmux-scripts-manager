@@ -85,5 +85,22 @@ class DashboardReportRenderingTests(unittest.TestCase):
         )
 
 
+    def test_finish_run_prunes_stale_report_keys_on_ok(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            dashboard = Dashboard(Path(temporary))
+            dashboard.set_tasks({"sample": {"name": "Sample", "interval": 60}})
+            dashboard.start_run("sample")
+            dashboard.report("sample", "OldLabel", "online", color="green")
+            dashboard.finish_run("sample", "OK", 1.0)
+
+            dashboard.start_run("sample")
+            dashboard.report("sample", "NewLabel", "online", color="green")
+            dashboard.finish_run("sample", "OK", 1.0)
+
+            _, _, record = dashboard.snapshot()[0]
+            self.assertEqual(record["reports"], {"NewLabel": "online"})
+            self.assertEqual(record["report_colors"], {"NewLabel": "green"})
+
+
 if __name__ == "__main__":
     unittest.main()

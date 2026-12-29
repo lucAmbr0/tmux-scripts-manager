@@ -71,6 +71,7 @@ class Dashboard:
         self.tasks = {}
         self.records = {}
         self.pending = set()
+        self._run_reports = {}
         self._load()
 
     def _load(self):
@@ -171,13 +172,13 @@ class Dashboard:
             record = self.records[task_id]
             record["started_at"] = timestamp()
             record["running"] = True
-            record["_run_reports"] = set()
+            self._run_reports[task_id] = set()
             self._save()
 
     def finish_run(self, task_id, result, duration):
         with self.lock:
             record = self.records[task_id]
-            run_reports = record.pop("_run_reports", None)
+            run_reports = self._run_reports.pop(task_id, None)
             if result == "OK" and run_reports:
                 for key in list(record["reports"]):
                     if key not in run_reports:
@@ -205,7 +206,7 @@ class Dashboard:
             colors = self.records[task_id].setdefault("report_colors", {})
             colors[key] = color if color in REPORT_COLORS else "muted"
             if self.records[task_id]["running"]:
-                self.records[task_id].setdefault("_run_reports", set()).add(key)
+                self._run_reports.setdefault(task_id, set()).add(key)
             self._save()
             return "ok"
 
