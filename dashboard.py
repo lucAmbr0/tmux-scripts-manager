@@ -171,11 +171,18 @@ class Dashboard:
             record = self.records[task_id]
             record["started_at"] = timestamp()
             record["running"] = True
+            record["_run_reports"] = set()
             self._save()
 
     def finish_run(self, task_id, result, duration):
         with self.lock:
             record = self.records[task_id]
+            run_reports = record.pop("_run_reports", None)
+            if result == "OK" and run_reports:
+                for key in list(record["reports"]):
+                    if key not in run_reports:
+                        record["reports"].pop(key, None)
+                        record.get("report_colors", {}).pop(key, None)
             record.update(
                 finished_at=timestamp(),
                 duration=round(duration, 1),
@@ -197,6 +204,8 @@ class Dashboard:
             reports[key] = value
             colors = self.records[task_id].setdefault("report_colors", {})
             colors[key] = color if color in REPORT_COLORS else "muted"
+            if self.records[task_id]["running"]:
+                self.records[task_id].setdefault("_run_reports", set()).add(key)
             self._save()
             return "ok"
 
@@ -411,13 +420,11 @@ class Dashboard:
                     "font-size:12px;color:#b9c9d2}.summary{min-width:0;flex:1;"
                     "justify-content:flex-end;gap:4px}.clockline{gap:4px}"
                     ".table-wrap{max-width:100%;overflow-x:auto}"
-                    "table{width:100%;border-collapse:collapse;table-layout:fixed}"
-                    "th:first-child,td:first-child{width:23%}"
-                    "th:nth-child(2),td:nth-child(2){width:11%}"
-                    "th:nth-child(3),td:nth-child(3){width:14%}"
-                    "thead th:nth-child(4){width:24%}"
-                    "thead th:nth-child(5){width:16%;text-align:right}"
-                    "thead th:nth-child(6),td:nth-child(5){width:12%;text-align:right}"
+                    "table{width:100%;border-collapse:collapse;table-layout:auto}"
+                    "th:nth-child(2),td:nth-child(2){white-space:nowrap}"
+                    "th:nth-child(3),td:nth-child(3){white-space:nowrap}"
+                    "thead th:nth-child(5){text-align:right}"
+                    "thead th:nth-child(6),td:nth-child(5){white-space:nowrap;text-align:right}"
                     "th,td{text-align:left;"
                     "padding:7px 6px;border-bottom:1px solid #293943;vertical-align:top}"
                     "th{font-weight:600}"
@@ -454,15 +461,15 @@ class Dashboard:
                     ".interrupted,.stopped{color:#ff8585}"
                     ".running{color:#f2c66d}.never{color:#9aabb5}"
                     ".disabled{color:#9aabb5}"
-                    "@media(max-width:480px){body{padding:7px;font-size:12px}"
+                    "@media(max-width:480px){body{padding:6px;font-size:12px}"
                     "header{gap:5px;flex-wrap:wrap}.brand,.summary,.clockline{gap:4px}"
                     ".summary{flex:0 0 100%;width:100%;min-width:0;"
                     "justify-content:space-between}.summary>span{display:none}h1{font-size:11px}"
                     ".clock{font-size:11px}.address{font-size:11px}"
                     ".counter{height:26px;min-width:32px;padding:2px 4px}"
-                    ".counter i{width:8px;height:8px}th,td{padding:6px 3px}th small{font-size:10px}"
-                    "td:nth-child(3){white-space:nowrap}.reports{font-size:11px}"
-                    "button{padding:5px 6px}.actions button{height:38px;min-width:38px}}"
+                    ".counter i{width:8px;height:8px}th,td{padding:5px 3px}th small{font-size:10px}"
+                    ".reports{font-size:11px}"
+                    "button{padding:4px 5px}.actions button{height:30px;min-width:30px;margin-left:3px}}"
                     "@media(max-width:380px){.summary,.clockline{gap:2px}"
                     "h1,.clock,.address{font-size:10px}.summary{flex-wrap:nowrap}"
                     ".counts{width:auto;gap:2px}.counter{height:24px;min-width:26px;padding:2px}"
