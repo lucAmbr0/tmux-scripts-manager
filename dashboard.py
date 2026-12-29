@@ -301,7 +301,7 @@ class Dashboard:
                                 "class": state_class(state),
                                 "enabled": record["enabled"],
                                 "time": (
-                                    f"{time_value[5:10]} {time_value[11:19]}"
+                                    f"{time_value[5:10]}\n{time_value[11:19]}"
                                     if time_value
                                     else "-"
                                 ),
@@ -341,7 +341,7 @@ class Dashboard:
                     )
                     raw_time = record["started_at"] if record["running"] else record["finished_at"]
                     if raw_time:
-                        time_value = f"{raw_time[5:10]} {raw_time[11:19]}"
+                        time_value = f"{raw_time[5:10]}\n{raw_time[11:19]}"
                     else:
                         time_value = "-"
                     duration = (
@@ -447,6 +447,7 @@ class Dashboard:
                     "text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}"
                     ".value-muted{color:#b9c9d2}.value-green{color:#70d39b}"
                     ".value-orange{color:#f2a65a}.value-red{color:#ff8585}"
+                    ".time{white-space:pre-line;font-variant-numeric:tabular-nums}"
                     "details{margin-top:4px;color:#9aabb5;font-size:11px}"
                     "summary{cursor:pointer}pre{max-height:160px;overflow:auto;white-space:pre-wrap;"
                     "overflow-wrap:anywhere;background:#0b1116;padding:5px;margin:3px 0}"
